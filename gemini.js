@@ -7,24 +7,30 @@
      돌려줍니다. 그래서 화면이 '생각하는 중'에서 영영 멈추지 않습니다.
    - 시작할 때(또는 키를 확인할 때) 계정에서 실제로 쓸 수 있는 모델 목록을 받아옵니다.
    - 모델이 사라졌으면(404) 목록을 다시 받아 지금 쓸 수 있는 모델로 자동 재시도합니다.
+   - 모델이 과부하(503)·한도 초과(429)·서버 오류(500)·시간 초과면 다음 모델로 넘어가
+     지금 실제로 빨리 답하는 모델(gemini-3.5-flash-lite 등)로 답합니다.
    ========================================================================== */
 (function (root) {
   'use strict';
 
   var API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
-  var DEFAULT_MODEL = 'gemini-2.5-flash';
-  // 계정에서 받아온 목록을 못 쓸 때만 쓰는 최후의 후보입니다.
-  var FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+  // 무료 티어에서 0.5초대에 답하는 모델을 기본으로 씁니다.
+  var DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+  // 계정에서 받아온 목록을 못 쓸 때만 쓰는 최후의 후보입니다. (실제로 빨리 답하는 순서)
+  var FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-flash-lite-latest'];
+  // 계정 목록을 한 번도 못 받았을 때 설정 화면에 보여 줄 후보입니다.
+  var MODEL_PRESETS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash', 'gemini-flash-lite-latest'];
   // 모델 이름은 하드코딩하지 않습니다. 계정에서 받은 목록이 우선입니다.
   var MODEL_CACHE_STORAGE = 'metric.models.v1';
-  var EXCLUDED_MODEL = /embedding|aqa|imagen|veo|\btts\b|native-audio|\blive\b|\bimage\b|computer-use/i;
+  // 채팅용이 아닌 모델과, 새 사용자에게 더 이상 제공되지 않는 gemini-2.x(호출하면 404)를 뺍니다.
+  var EXCLUDED_MODEL = /gemini-2\.5-|gemini-2\.0-|lyria|antigravity|deep-research|transcribe|robotics|nano-banana|\bomni\b|^gemma|embedding|aqa|imagen|veo|\btts\b|native-audio|\blive\b|\bimage\b|computer-use/i;
 
   // 요청 시간 제한 (밀리초)
   var MODELS_MS = 10000;         // 모델 목록 받기
-  var STREAM_FIRST_MS = 15000;   // 스트림: 응답 헤더(첫 바이트)까지
+  var STREAM_FIRST_MS = 8000;    // 스트림: 응답 헤더(첫 바이트)까지
   var STREAM_IDLE_MS = 25000;    // 스트림: 다음 조각까지
-  var ONCE_MS = 25000;           // 일반 생성: 요청 전체
-  var TOTAL_BUDGET_MS = 50000;   // 한 번의 답변에 쓰는 전체 시간 (이 뒤에는 반드시 끝냅니다)
+  var ONCE_MS = 10000;           // 일반 생성: 요청 전체
+  var TOTAL_BUDGET_MS = 45000;   // 한 번의 답변에 쓰는 전체 시간 (이 뒤에는 반드시 끝냅니다)
 
   function buildContents(messages) {
     var cleaned = [];
@@ -183,13 +189,25 @@
     return m ? parseFloat(m[1]) : 0;
   }
 
+  // 실제 진단에서 무료 티어에 0.5~2초로 답한 모델을 맨 앞에 둡니다. (숫자가 작을수록 우선)
+  var FAST_MODELS = {
+    'gemini-3.5-flash-lite': 0,
+    'gemini-3.5-flash': 1,
+    'gemini-3.6-flash': 2,
+    'gemini-flash-lite-latest': 3
+  };
+
   function modelScore(name) {
     var n = String(name || '');
+    if (Object.prototype.hasOwnProperty.call(FAST_MODELS, n)) return FAST_MODELS[n];
     var ver = modelVersion(n);
-    var family = /flash-lite/.test(n) ? 30 : /flash/.test(n) ? 10 : /hydrogen/.test(n) ? 15 : /pro/.test(n) ? 40 : 60;
-    var score = family - ver * 5;
-    if (/preview|exp|experimental/.test(n)) score += 3;
-    if (/latest$/.test(n)) score -= 1;
+    var family = /flash-lite/.test(n) ? 20 : /flash/.test(n) ? 30 : /hydrogen/.test(n) ? 40 : /pro/.test(n) ? 70 : 90;
+    var score = family - ver;
+    // 3.7·3.8·4 세대는 무료 티어에서 503/시간 초과가 잦아 뒤로 미룹니다.
+    if (ver >= 4) score += 45;
+    else if (ver >= 3.7) score += 40;
+    if (/preview|exp|experimental/.test(n)) score += 10;
+    if (/latest$/.test(n)) score -= 2;
     return score;
   }
 
@@ -210,6 +228,9 @@
   function upgradeModel(current, models) {
     var cur = String(current || '');
     if (!models || !models.length) return cur;
+    // gemini-2.x(2.5-flash·2.5-flash-lite·2.5-pro…)는 새 사용자에게 404입니다.
+    // 지금 계정에서 쓸 수 있는 가장 좋은 모델로 바로 올립니다.
+    if (/^gemini-2\./.test(cur)) return String(models[0] || cur);
     var cm = PLAIN_FLASH.exec(cur);
     if (!cm) return cur;
     var curVer = parseFloat(cm[1]);
@@ -466,10 +487,17 @@
     });
   }
 
+  // 이 오류는 '이 모델이 지금 안 된다'는 뜻이므로 다음 모델로 넘어갑니다.
   function shouldTryNextModel(err) {
     if (!err) return false;
-    if (err.code === 'model_not_found') return true;
-    return err.status === 404;
+    var code = err.code || '';
+    // 사용자의 멈춤, 키·권한 문제, 차단, 오프라인은 다른 모델로도 풀리지 않습니다.
+    if (code === 'aborted' || code === 'bad_key' || code === 'forbidden' ||
+        code === 'blocked' || code === 'offline' || code === 'no_key') return false;
+    if (code === 'model_not_found' || code === 'quota' || code === 'server' ||
+        code === 'timeout' || code === 'empty') return true;
+    var status = err.status;
+    return status === 404 || status === 429 || status === 500 || status === 503;
   }
 
   function buildQueue(requested, available) {
@@ -493,6 +521,7 @@
     var emitted = '';
     var modelMissing = false;
     var listRefreshed = false;
+    var lastErr = null;
     var startedAt = Date.now();
 
     function remainingMs() {
@@ -503,7 +532,8 @@
       var model = models[index];
       if (signal && signal.aborted) return Promise.reject(abortError());
       var budget = remainingMs();
-      if (budget < 800) return Promise.reject(timeoutError());
+      // 전체 시간을 다 썼으면, 마지막으로 난 진짜 이유(예: 503)를 그대로 보여 줍니다.
+      if (budget < 800) return Promise.reject(lastErr || timeoutError());
       var wrappedToken = function (piece) { emitted += piece; onToken(piece); };
 
       var run = usedStream
@@ -524,17 +554,18 @@
         if (!err) err = {};
         if (signal && signal.aborted) throw abortError();
         if (err.code === 'aborted' || err.name === 'AbortError') throw abortError();
+        lastErr = err;
 
         // 1) 스트림이 시간 안에 첫 글자를 못 주거나 실패/빈 응답이면
         //    같은 모델로 일반 생성(:generateContent)을 바로 시도합니다.
-        if (usedStream && !emitted &&
+        if (usedStream && !emitted && err.code !== 'bad_key' &&
             (err.code === 'timeout' || err.code === 'empty' || err.status === 400 || err.status === 405 || err.status === 501)) {
           usedStream = false;
           return attempt();
         }
 
         // 2) 모델이 사라졌으면(404) 계정의 실제 목록을 받아 그걸로 다시 시도합니다.
-        if (shouldTryNextModel(err)) {
+        if (err.code === 'model_not_found' || err.status === 404) {
           if (index === 0) modelMissing = true;
           if (!listRefreshed) {
             listRefreshed = true;
@@ -543,7 +574,8 @@
                 models = buildQueue(requested, res.models);
               }
               var at = models.indexOf(requested);
-              index = at > 0 ? at + 1 : Math.max(index + 1, 1);
+              // 사라진 모델은 목록에 없으니, 목록의 첫 모델(가장 빠른 모델)부터 씁니다.
+              index = at >= 0 ? Math.min(at + 1, models.length - 1) : 1;
               emitted = '';
               usedStream = true;
               if (index >= models.length) throw err;
@@ -564,8 +596,9 @@
           }
         }
 
-        // 3) 일반 생성도 시간 초과/빈 응답이면 다음 모델로 넘어갑니다.
-        if ((err.code === 'timeout' || err.code === 'empty') && index < models.length - 1) {
+        // 3) 과부하(503)·한도(429)·서버 오류(500)·시간 초과·빈 응답이면
+        //    기다리지 않고 곧바로 다음 모델로 넘어갑니다.
+        if (shouldTryNextModel(err) && index < models.length - 1) {
           index += 1;
           emitted = '';
           usedStream = true;
@@ -597,7 +630,7 @@
     API_BASE: API_BASE,
     DEFAULT_MODEL: DEFAULT_MODEL,
     FALLBACK_MODELS: FALLBACK_MODELS,
-    MODEL_PRESETS: ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+    MODEL_PRESETS: MODEL_PRESETS,
     send: send,
     verifyKey: verifyKey,
     refreshModels: refreshModels,

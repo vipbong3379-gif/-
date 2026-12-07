@@ -6,7 +6,7 @@
    ========================================================================== */
 'use strict';
 
-var CACHE = 'metric-shell-v5';
+var CACHE = 'metric-shell-v6';
 
 var SHELL = [
   './',

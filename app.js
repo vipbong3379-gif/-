@@ -16,7 +16,7 @@
     tasks: 'metric.tasks.v1',
     onboarded: 'metric.onboarded.v1'
   };
-  var APP_VERSION = '1.2.0';
+  var APP_VERSION = '1.3.0';
   var MAX_SESSIONS = 40;
   var MAX_MESSAGES = 240;
 
@@ -667,7 +667,8 @@
   function updateSendButton(busy) {
     var btn = $('#btnSend');
     if (!btn) return;
-    btn.disabled = busy;
+    // 답을 만드는 중에도 버튼은 늘 눌러야 합니다 — 누르면 ■로 응답을 멈춥니다.
+    btn.disabled = false;
     btn.classList.toggle('busy', !!busy);
     btn.setAttribute('aria-label', busy ? '응답 멈추기' : '보내기');
     btn.innerHTML = busy
