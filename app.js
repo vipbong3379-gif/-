@@ -16,7 +16,7 @@
     tasks: 'metric.tasks.v1',
     onboarded: 'metric.onboarded.v1'
   };
-  var APP_VERSION = '1.1.0';
+  var APP_VERSION = '1.2.0';
   var MAX_SESSIONS = 40;
   var MAX_MESSAGES = 240;
 
@@ -1288,6 +1288,17 @@
     var live = !!(liveModels && liveModels.length);
     var models = live ? liveModels.slice() : Gemini.getCachedModels(settings.apiKey);
     if (!models.length) models = Gemini.MODEL_PRESETS.slice();
+
+    // 예전 flash(gemini-2.5-flash)가 잡혀 있으면 지금 쓸 수 있는 더 새로운 flash로 올립니다.
+    if (live && settings.model !== 'custom') {
+      var upgraded = Gemini.upgradeModel(settings.model, models);
+      if (upgraded && upgraded !== settings.model) {
+        settings.model = upgraded;
+        settings.customModel = '';
+        persistSettings();
+        updateModeNote();
+      }
+    }
 
     if (settings.model !== 'custom' && models.indexOf(settings.model) === -1) {
       if (live) {
