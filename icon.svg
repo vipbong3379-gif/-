@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="0.5" cy="0.2" r="1.1">
+      <stop offset="0" stop-color="#181C26"/>
+      <stop offset="1" stop-color="#0E1015"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.485" r="0.5">
+      <stop offset="0" stop-color="#D97706" stop-opacity="0.55"/>
+      <stop offset="0.45" stop-color="#D97706" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#D97706" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="body" cx="0.46" cy="0.4" r="0.75">
+      <stop offset="0" stop-color="#FFC367"/>
+      <stop offset="0.42" stop-color="#F5A623"/>
+      <stop offset="0.78" stop-color="#D97706"/>
+      <stop offset="1" stop-color="#7A3C05"/>
+    </radialGradient>
+    <radialGradient id="heart" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFE3B0" stop-opacity="0.9"/>
+      <stop offset="0.5" stop-color="#FFD98A" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#F5A623" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="rim" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.72" stop-color="#3E2006" stop-opacity="0"/>
+      <stop offset="1" stop-color="#3E2006" stop-opacity="0.55"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#bg)"/>
+
+  <!-- 파동 링: 소프트 화이트 -->
+  <g fill="none" stroke="#FFF6E8">
+    <circle cx="256" cy="248" r="211" stroke-opacity="0.14" stroke-width="3"/>
+    <circle cx="256" cy="248" r="247" stroke-opacity="0.09" stroke-width="2.5"/>
+    <circle cx="256" cy="248" r="284" stroke-opacity="0.05" stroke-width="2"/>
+  </g>
+
+  <!-- 바깥 발광 -->
+  <circle cx="256" cy="248" r="256" fill="url(#glow)"/>
+
+  <!-- 구체 본체 -->
+  <circle cx="256" cy="248" r="152" fill="url(#body)"/>
+  <circle cx="256" cy="248" r="152" fill="url(#rim)"/>
+
+  <!-- 중심의 심지 -->
+  <circle cx="256" cy="248" r="64" fill="url(#heart)"/>
+
+  <!-- 하이라이트 -->
+  <ellipse cx="238" cy="182" rx="62" ry="46" fill="#FFF4D6" opacity="0.16" filter="blur(0)"/>
+  <path d="M132 200 a128 128 0 0 1 84 -84" fill="none" stroke="#FFFCF0" stroke-opacity="0.28" stroke-width="4" stroke-linecap="round"/>
+</svg>
