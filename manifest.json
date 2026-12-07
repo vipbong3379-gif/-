@@ -2,7 +2,7 @@
   "name": "매트릭 (Metric) — 생각을 재는 친구",
   "short_name": "매트릭",
   "description": "일론 머스크의 공개된 사고방식을 배운, 얼굴 없는 AI 멘토. 결정을 재고, 문제를 좁히고, 더 나은 질문을 찾습니다.",
-  "id": "/",
+  "id": "./",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
