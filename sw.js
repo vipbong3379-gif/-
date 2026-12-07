@@ -6,7 +6,7 @@
    ========================================================================== */
 'use strict';
 
-var CACHE = 'metric-shell-v3';
+var CACHE = 'metric-shell-v4';
 
 var SHELL = [
   './',
@@ -40,11 +40,22 @@ self.addEventListener('install', function (ev) {
 self.addEventListener('activate', function (ev) {
   ev.waitUntil(
     caches.keys().then(function (keys) {
-      return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) {
-        return caches.delete(k);
-      }));
-    }).then(function () {
-      return self.clients.claim();
+      var stale = keys.filter(function (k) { return k !== CACHE; });
+      return Promise.all(stale.map(function (k) { return caches.delete(k); })).then(function () {
+        return stale.length;
+      });
+    }).then(function (removed) {
+      return self.clients.claim().then(function () {
+        // 예전 버전을 쓰던 화면이 있으면 한 번만 새로 열어 새 버전을 보여 줍니다.
+        // (처음 설치할 때는 지운 캐시가 없으므로 새로고침하지 않습니다.)
+        if (!removed) return;
+        return self.clients.matchAll({ type: 'window' }).then(function (list) {
+          return Promise.all(list.map(function (client) {
+            try { return client.navigate(client.url).catch(function () {}); }
+            catch (e) { return null; }
+          }));
+        });
+      });
     })
   );
 });

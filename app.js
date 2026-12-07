@@ -1258,6 +1258,7 @@
     if (!confirm('대화·할 일·설정·API 키를 모두 지울까요? 되돌릴 수 없어요.')) return;
     try {
       Object.keys(STORE).forEach(function (k) { localStorage.removeItem(STORE[k]); });
+      localStorage.removeItem('metric.models.v1');
     } catch (e) {}
     settings = merge(DEFAULTS, {});
     state.sessions = [];
