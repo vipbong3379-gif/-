@@ -46,14 +46,22 @@
 
     function easeInOut(t) { return t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t; }
 
+    // 캔버스 가장자리보다 안쪽에서 빛이 완전히 0이 되도록 하는 한계 반지름입니다.
+    // (이게 없으면 빛이 사각형 캔버스 경계에서 잘려 흐린 사각 테두리가 보입니다.)
+    function edgeRadius() {
+      return Math.max(1, Math.min(width, height) / 2 - 1);
+    }
+
     function drawGlow(cx, cy, r, alpha) {
-      var g = ctx.createRadialGradient(cx, cy, r * 0.2, cx, cy, r * 2.7);
+      var outer = Math.min(r * 2.7, edgeRadius());
+      var g = ctx.createRadialGradient(cx, cy, Math.min(r * 0.2, outer * 0.5), cx, cy, outer);
       g.addColorStop(0, 'rgba(245, 158, 11, ' + (0.20 * alpha) + ')');
-      g.addColorStop(0.45, 'rgba(217, 119, 6, ' + (0.10 * alpha) + ')');
+      g.addColorStop(0.45, 'rgba(217, 119, 6, ' + (0.09 * alpha) + ')');
+      g.addColorStop(0.75, 'rgba(217, 119, 6, ' + (0.03 * alpha) + ')');
       g.addColorStop(1, 'rgba(217, 119, 6, 0)');
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(cx, cy, r * 2.7, 0, Math.PI * 2);
+      ctx.arc(cx, cy, outer, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -118,6 +126,12 @@
     }
 
     function drawRing(cx, cy, radius, alpha, lineWidth) {
+      if (alpha <= 0.002) return;
+      // 캔버스 경계에 닿기 전에 서서히 사라지게 해서 선이 뚜둑 끊기지 않게 합니다.
+      var maxR = edgeRadius();
+      var fade = (maxR - radius) / (maxR * 0.22);
+      if (fade <= 0) return;
+      alpha *= Math.min(1, fade);
       if (alpha <= 0.002) return;
       ctx.globalCompositeOperation = 'lighter';
       ctx.strokeStyle = 'rgba(' + COLORS.ring + ', ' + alpha + ')';
@@ -196,14 +210,18 @@
       drawGlow(cx, cy, r, glowAlpha);
 
       if (state === 'listening') {
-        // 아래로 퍼지는 빛의 반사
-        var floor = ctx.createRadialGradient(cx, cy + r * 1.4, 0, cx, cy + r * 1.4, r * 1.3);
-        floor.addColorStop(0, 'rgba(245, 158, 11, 0.10)');
-        floor.addColorStop(1, 'rgba(245, 158, 11, 0)');
-        ctx.fillStyle = floor;
-        ctx.beginPath();
-        ctx.arc(cx, cy + r * 1.4, r * 1.3, 0, Math.PI * 2);
-        ctx.fill();
+        // 아래로 퍼지는 빛의 반사 (캔버스 안에서 완전히 사라지게)
+        var floorY = cy + r * 1.15;
+        var floorR = Math.min(r * 1.15, height - 2 - floorY);
+        if (floorR > 8) {
+          var floor = ctx.createRadialGradient(cx, floorY, 0, cx, floorY, floorR);
+          floor.addColorStop(0, 'rgba(245, 158, 11, 0.10)');
+          floor.addColorStop(1, 'rgba(245, 158, 11, 0)');
+          ctx.fillStyle = floor;
+          ctx.beginPath();
+          ctx.arc(cx, floorY, floorR, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
 
       for (i = 0; i < ringSets.length; i++) {

@@ -175,8 +175,20 @@
           <span class="field-note">기기에 설치된 한국어 음성(예: Google 한국어, Yuna, Heami)을 차분한 톤으로 맞춰요.</span>
         </label>
         <div class="range-row">
-          <label class="range-field">속도 <input type="range" id="setRate" min="0.8" max="1.1" step="0.01" value="0.96"><output id="rateVal">0.96</output></label>
-          <label class="range-field">톤 <input type="range" id="setPitch" min="0.8" max="1.1" step="0.01" value="0.95"><output id="pitchVal">0.95</output></label>
+          <div class="range-field">
+            <div class="range-head">
+              <label for="setRate">속도</label>
+              <output id="rateVal" for="setRate">0.96</output>
+            </div>
+            <input type="range" id="setRate" min="0.8" max="1.1" step="0.01" value="0.96">
+          </div>
+          <div class="range-field">
+            <div class="range-head">
+              <label for="setPitch">톤</label>
+              <output id="pitchVal" for="setPitch">0.95</output>
+            </div>
+            <input type="range" id="setPitch" min="0.8" max="1.1" step="0.01" value="0.95">
+          </div>
         </div>
         <button type="button" class="btn small" id="btnTestVoice">목소리 미리 듣기</button>
       </section>
@@ -269,8 +281,17 @@
 <script src="app.js"></script>
 <script>
   if ('serviceWorker' in navigator) {
+    // 새 버전이 활성화되면 한 번만 새로 고쳐 최신 화면으로 바꿉니다.
+    var swReloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (swReloaded) return;
+      swReloaded = true;
+      location.reload();
+    });
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js').catch(function () {});
+      navigator.serviceWorker.register('sw.js').then(function (reg) {
+        if (reg && reg.update) reg.update();
+      }).catch(function () {});
     });
   }
 </script>

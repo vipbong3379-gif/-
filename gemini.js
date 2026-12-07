@@ -2,14 +2,19 @@
    매트릭 (Metric) — Gemini API 클라이언트
    - 사용자의 API 키로 브라우저에서 직접 호출합니다. 키는 서버로 가지 않습니다.
    - 스트리밍(SSE) 우선, 실패하면 일반 생성으로 자동 전환합니다.
-   - 모델을 찾지 못하면 대체 모델을 순서대로 시도합니다.
+   - 시작할 때(또는 키를 확인할 때) 계정에서 실제로 쓸 수 있는 모델 목록을 받아옵니다.
+   - 모델이 사라졌으면(404) 목록을 다시 받아 지금 쓸 수 있는 모델로 자동 재시도합니다.
    ========================================================================== */
 (function (root) {
   'use strict';
 
   var API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
   var DEFAULT_MODEL = 'gemini-2.5-flash';
+  // 계정에서 받아온 목록을 못 쓸 때만 쓰는 최후의 후보입니다.
   var FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+  // 모델 이름은 하드코딩하지 않습니다. 계정에서 받은 목록이 우선입니다.
+  var MODEL_CACHE_STORAGE = 'metric.models.v1';
+  var EXCLUDED_MODEL = /embedding|aqa|imagen|veo|\btts\b|native-audio|\blive\b|\bimage\b|computer-use/i;
 
   function buildContents(messages) {
     var cleaned = [];
@@ -73,6 +78,98 @@
       return { code: 'offline', message: '지금 오프라인이라 Gemini에 닿지 않아요. 연결을 확인하거나 데모로 이어가 주세요.' };
     }
     return { code: 'unknown', message: '요청이 실패했어요. ' + (message ? message.slice(0, 160) : '알 수 없는 오류입니다.') };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 모델 목록: 계정에서 실제로 쓸 수 있는 것만 받아옵니다               */
+  /* ------------------------------------------------------------------ */
+  function keyFingerprint(apiKey) {
+    var s = String(apiKey || '');
+    var h = 0;
+    for (var i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+    return 'k' + (h >>> 0).toString(36);
+  }
+
+  function modelScore(name) {
+    var n = String(name || '');
+    var ver = 0;
+    var m = /^gemini-(\d+(?:\.\d+)?)/.exec(n);
+    if (m) ver = parseFloat(m[1]);
+    var family = /flash-lite/.test(n) ? 30 : /flash/.test(n) ? 10 : /hydrogen/.test(n) ? 15 : /pro/.test(n) ? 40 : 60;
+    var score = family - ver * 5;
+    if (/preview|exp|experimental/.test(n)) score += 3;
+    if (/latest$/.test(n)) score -= 1;
+    return score;
+  }
+
+  function rankModels(names) {
+    return names.slice().sort(function (a, b) {
+      var d = modelScore(a) - modelScore(b);
+      return d !== 0 ? d : a.localeCompare(b);
+    });
+  }
+
+  function bestModel(names) {
+    var list = rankModels(names || []);
+    return list.length ? list[0] : '';
+  }
+
+  function readModelCache(apiKey) {
+    try {
+      var raw = root.localStorage && root.localStorage.getItem(MODEL_CACHE_STORAGE);
+      if (!raw) return [];
+      var obj = JSON.parse(raw);
+      if (obj && obj.key === keyFingerprint(apiKey) && Array.isArray(obj.models)) {
+        return obj.models.filter(function (m) { return typeof m === 'string' && m; });
+      }
+    } catch (e) {}
+    return [];
+  }
+
+  function writeModelCache(apiKey, models) {
+    try {
+      if (root.localStorage) {
+        root.localStorage.setItem(MODEL_CACHE_STORAGE, JSON.stringify({
+          key: keyFingerprint(apiKey),
+          at: Date.now(),
+          models: models
+        }));
+      }
+    } catch (e) {}
+  }
+
+  function getCachedModels(apiKey) {
+    return readModelCache(apiKey);
+  }
+
+  function isChatModel(m) {
+    var methods = (m && m.supportedGenerationMethods) || [];
+    if (methods.indexOf('generateContent') === -1) return false;
+    var name = String(m.name || '').replace(/^models\//, '');
+    if (!name || EXCLUDED_MODEL.test(name)) return false;
+    return true;
+  }
+
+  function refreshModels(apiKey) {
+    var key = (apiKey || '').trim();
+    if (!key) return Promise.resolve({ ok: false, message: 'API 키가 없어요.', models: [] });
+    var url = API_BASE + '/models?pageSize=1000&key=' + encodeURIComponent(key);
+    return fetch(url).then(function (res) {
+      return res.json().then(function (json) {
+        if (!res.ok) {
+          var err = friendlyError(res.status, json);
+          return { ok: false, message: err.message, models: [] };
+        }
+        var names = (json.models || []).filter(isChatModel).map(function (m) {
+          return String(m.name || '').replace(/^models\//, '');
+        });
+        names = rankModels(names);
+        if (names.length) writeModelCache(key, names);
+        return { ok: true, models: names, count: names.length, sample: names.slice(0, 6) };
+      });
+    }).catch(function () {
+      return { ok: false, message: '모델 목록을 불러오지 못했어요. 네트워크 연결을 확인해 주세요.', models: [] };
+    });
   }
 
   function readError(res) {
@@ -190,18 +287,27 @@
     return err.status === 404;
   }
 
+  function buildQueue(requested, available) {
+    var out = [requested];
+    (available || []).forEach(function (m) { if (m && out.indexOf(m) === -1) out.push(m); });
+    FALLBACK_MODELS.forEach(function (m) { if (out.indexOf(m) === -1) out.push(m); });
+    return out.slice(0, 10);
+  }
+
   function send(options) {
     var apiKey = (options.apiKey || '').trim();
     var requested = (options.model || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
     if (!apiKey) return Promise.reject({ code: 'no_key', message: 'API 키가 없어요. 설정에서 키를 넣거나 데모 모드로 이어가 주세요.' });
 
-    var models = [requested].concat(FALLBACK_MODELS.filter(function (m) { return m !== requested; }));
+    var models = buildQueue(requested, getCachedModels(apiKey));
     var body = requestBody(options.system || '', options.messages || []);
     var onToken = options.onToken || function () {};
     var signal = options.signal;
     var index = 0;
     var usedStream = true;
     var emitted = '';
+    var modelMissing = false;
+    var listRefreshed = false;
 
     function attempt() {
       var model = models[index];
@@ -232,11 +338,35 @@
           usedStream = false;
           return attempt();
         }
-        if (shouldTryNextModel(err) && index < models.length - 1) {
-          index += 1;
-          emitted = '';
-          usedStream = true;
-          return attempt();
+        if (shouldTryNextModel(err)) {
+          if (index === 0) modelMissing = true;
+          // 계정의 실제 모델 목록을 아직 안 받았으면 지금 받아서 그걸로 재시도합니다.
+          if (!listRefreshed) {
+            listRefreshed = true;
+            return refreshModels(apiKey).then(function (res) {
+              if (res && res.ok && res.models && res.models.length) {
+                models = buildQueue(requested, res.models);
+              }
+              var at = models.indexOf(requested);
+              index = at > 0 ? at + 1 : Math.max(index + 1, 1);
+              emitted = '';
+              usedStream = true;
+              if (index >= models.length) throw err;
+              return attempt();
+            }, function () {
+              index += 1;
+              emitted = '';
+              usedStream = true;
+              if (index >= models.length) throw err;
+              return attempt();
+            });
+          }
+          if (index < models.length - 1) {
+            index += 1;
+            emitted = '';
+            usedStream = true;
+            return attempt();
+          }
         }
         if (err && err.code === 'empty' && index < models.length - 1) {
           index += 1;
@@ -248,6 +378,8 @@
 
     return attempt().then(function (result) {
       result.attempted = models.slice(0, index + 1);
+      result.requested = requested;
+      result.modelMissing = modelMissing;
       return result;
     }).catch(function (err) {
       if (err && err.code) throw err;
@@ -256,24 +388,9 @@
   }
 
   function verifyKey(apiKey) {
-    var url = API_BASE + '/models?key=' + encodeURIComponent((apiKey || '').trim());
-    return fetch(url).then(function (res) {
-      return res.json().then(function (json) {
-        if (!res.ok) {
-          var err = friendlyError(res.status, json);
-          return { ok: false, message: err.message };
-        }
-        var models = (json.models || []).filter(function (m) {
-          return (m.supportedGenerationMethods || []).indexOf('generateContent') !== -1;
-        });
-        return {
-          ok: true,
-          count: models.length,
-          sample: models.slice(0, 6).map(function (m) { return (m.name || '').replace('models/', ''); })
-        };
-      });
-    }).catch(function () {
-      return { ok: false, message: '키를 확인하지 못했어요. 네트워크 연결을 확인해 주세요.' };
+    return refreshModels(apiKey).then(function (res) {
+      if (!res.ok) return { ok: false, message: res.message, models: [] };
+      return { ok: true, count: res.count, sample: res.sample, models: res.models };
     });
   }
 
@@ -284,6 +401,10 @@
     MODEL_PRESETS: ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro', 'gemini-2.0-flash'],
     send: send,
     verifyKey: verifyKey,
+    refreshModels: refreshModels,
+    getCachedModels: getCachedModels,
+    bestModel: bestModel,
+    rankModels: rankModels,
     buildContents: buildContents,
     friendlyError: friendlyError
   };

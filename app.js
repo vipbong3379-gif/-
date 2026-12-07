@@ -16,7 +16,7 @@
     tasks: 'metric.tasks.v1',
     onboarded: 'metric.onboarded.v1'
   };
-  var APP_VERSION = '1.0.0';
+  var APP_VERSION = '1.1.0';
   var MAX_SESSIONS = 40;
   var MAX_MESSAGES = 240;
 
@@ -588,7 +588,19 @@
         finalText += '\n\n자살예방상담 **109**, 정신건강 위기상담 **1577-0199**에 연락하실 수 있어요.';
       }
       finish(finalText, { model: res.model });
-      if (res.fallback) toast('요청한 모델 대신 ' + res.model + '로 답했어요.');
+      if (res.modelMissing && res.model && res.requested && res.model !== res.requested) {
+        if (settings.model === res.requested) {
+          settings.model = res.model;
+          settings.customModel = '';
+          persistSettings();
+          updateModeNote();
+          toast('쓸 수 없는 모델이라 ' + res.model + '(으)로 답했어요. 설정의 모델도 바꿔 두었어요.');
+        } else {
+          toast('요청한 모델 대신 ' + res.model + '로 답했어요.');
+        }
+      } else if (res.fallback) {
+        toast('요청한 모델 대신 ' + res.model + '로 답했어요.');
+      }
       if (res.partial) toast('응답이 중간에 끊겼어요. 다시 시도해 주세요.');
     }).catch(function (err) {
       if (err && err.code === 'aborted') { fail({ code: 'aborted', message: '응답을 멈췄어요.' }); return; }
@@ -1268,16 +1280,30 @@
     saveJSON(STORE.settings, settings);
   }
 
-  function openSettings() {
-    var dlg = $('#settings');
-    $('#setName').value = firstName(settings.userName);
-    $('#setKey').value = settings.apiKey || '';
-    $('#keyStatus').textContent = settings.apiKey ? '키가 저장되어 있어요. (이 브라우저에만)' : '아직 키가 없어요. 데모 모드로 동작합니다.';
-    $('#keyStatus').className = 'field-note ' + (settings.apiKey ? 'ok' : '');
-    var preset = Gemini.MODEL_PRESETS;
+  // 설정의 모델 목록: 계정에서 실제로 쓸 수 있는 모델이 우선입니다.
+  function populateModelSelect(liveModels) {
     var sel = $('#setModel');
+    if (!sel) return;
+    var live = !!(liveModels && liveModels.length);
+    var models = live ? liveModels.slice() : Gemini.getCachedModels(settings.apiKey);
+    if (!models.length) models = Gemini.MODEL_PRESETS.slice();
+
+    if (settings.model !== 'custom' && models.indexOf(settings.model) === -1) {
+      if (live) {
+        // 저장된 모델을 지금은 쓸 수 없어요: 쓸 수 있는 가장 좋은 모델로 맞춥니다.
+        settings.model = models[0];
+        settings.customModel = '';
+      } else {
+        // 목록을 아직 못 받았으면 이름을 잃지 않게 직접 입력으로 옴깁니다.
+        settings.customModel = settings.model;
+        settings.model = 'custom';
+      }
+      persistSettings();
+      updateModeNote();
+    }
+
     sel.innerHTML = '';
-    preset.forEach(function (m) {
+    models.forEach(function (m) {
       var o = document.createElement('option');
       o.value = m;
       o.textContent = m;
@@ -1287,13 +1313,31 @@
     custom.value = 'custom';
     custom.textContent = '직접 입력';
     sel.appendChild(custom);
-    if (preset.indexOf(settings.model) === -1 && settings.model !== 'custom') {
-      settings.customModel = settings.model;
-      settings.model = 'custom';
-    }
     sel.value = settings.model;
+    if (sel.value !== settings.model) sel.value = 'custom';
     $('#customModelWrap').hidden = settings.model !== 'custom';
     $('#setCustomModel').value = settings.customModel || '';
+  }
+
+  function refreshModelList() {
+    var key = (settings.apiKey || '').trim();
+    if (!key) return Promise.resolve(null);
+    return Gemini.refreshModels(key).then(function (res) {
+      if (res && res.ok && res.models && res.models.length) {
+        populateModelSelect(res.models);
+        updateModeNote();
+      }
+      return res;
+    });
+  }
+
+  function openSettings() {
+    var dlg = $('#settings');
+    $('#setName').value = firstName(settings.userName);
+    $('#setKey').value = settings.apiKey || '';
+    $('#keyStatus').textContent = settings.apiKey ? '키가 저장되어 있어요. (이 브라우저에만)' : '아직 키가 없어요. 데모 모드로 동작합니다.';
+    $('#keyStatus').className = 'field-note ' + (settings.apiKey ? 'ok' : '');
+    populateModelSelect();
     $('#setVoice').value = settings.voiceName || '';
     $('#setVoiceOn').checked = !!settings.voiceOn;
     $('#setStatic').checked = !!settings.staticMode;
@@ -1305,6 +1349,8 @@
     $('#aboutVersion').textContent = 'v' + APP_VERSION + ' · 지식 기준 2026.12';
     Voice.refreshVoices();
     if (!dlg.open) dlg.showModal();
+    // 열 때마다 계정의 모델 목록을 조용히 새로 받아 맞춥니다.
+    refreshModelList();
   }
 
   function closeSettings() {
@@ -1330,12 +1376,16 @@
     status.className = 'field-note';
     Gemini.verifyKey(key).then(function (res) {
       if (res.ok) {
-        status.textContent = '키가 작동해요. 사용 가능한 모델 ' + res.count + '개를 확인했어요.';
-        status.className = 'field-note ok';
         settings.apiKey = key;
         settings.demoMode = false;
         $('#setDemoMode').checked = false;
+        var before = settings.model;
+        if (res.models && res.models.length) populateModelSelect(res.models);
         persistSettings();
+        var note = '키가 작동해요. 사용 가능한 모델 ' + res.count + '개를 확인했어요.';
+        if (settings.model !== before && settings.model !== 'custom') note += ' 모델은 ' + settings.model + '(으)로 맞췄어요.';
+        status.textContent = note;
+        status.className = 'field-note ok';
         updateModeNote();
       } else {
         status.textContent = res.message || '키를 확인하지 못했어요.';
@@ -1387,6 +1437,7 @@
     saveJSON(STORE.onboarded, true);
     updateModeNote();
     updateVoiceButtons();
+    if (settings.apiKey && !settings.demoMode) refreshModelList();
     var dlg = $('#onboarding');
     if (dlg.open) dlg.close();
     var session = currentSession();
@@ -1582,6 +1633,9 @@
       settings.demoMode = true;
       persistSettings();
     }
+
+    // 키가 있으면 시작할 때 계정에서 쓸 수 있는 모델을 조용히 확인합니다.
+    if (settings.apiKey && !settings.demoMode) refreshModelList();
 
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) Voice.stop();
